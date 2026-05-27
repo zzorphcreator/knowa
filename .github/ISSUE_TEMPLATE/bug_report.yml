@@ -1,0 +1,63 @@
+name: Bug report
+description: Something is broken or behaving unexpectedly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: check the [Troubleshooting](../../blob/main/README.md#troubleshooting)
+        section of the README — many common issues are covered there.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `knowa index /path/to/docs`
+        2. Run `knowa chat "..."`
+        3. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or error output
+      render: text
+
+  - type: dropdown
+    id: interface
+    attributes:
+      label: How are you using Knowa?
+      options:
+        - CLI (`knowa` command)
+        - REST API
+        - Python library (`KnowledgeBase`)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: Source type
+      options:
+        - Local directory
+        - Notion
+        - Confluence
+        - Not applicable
+
+  - type: input
+    id: version
+    attributes:
+      label: Python version
+      placeholder: "e.g. 3.11.4"
+    validations:
+      required: true

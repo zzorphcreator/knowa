@@ -1,0 +1,17 @@
+{
+  "_comment": "Sample benchmark file for 'knowa bench'. Copy to questions.json and edit before use.",
+
+  "source": "Engineering Docs",
+  "_source_comment": "Optional. Label or source ID to scope index queries to a single source. Run 'knowa list' to see available labels. Remove this field to query across all indexed sources.",
+
+  "no_index_dir": "/path/to/your/docs",
+  "_no_index_dir_comment": "Optional. Path to the same documents you indexed, read directly without the index for comparison. Must contain at least one .md, .txt, .pdf, or .docx file. Remove this field to run index-only mode.",
+
+  "questions": [
+    "What is the process for onboarding a new employee?",
+    "What are the SLA tiers and their response time commitments?",
+    "How do we handle incident escalation?",
+    "Who is responsible for the deployment pipeline?",
+    "What is the refund policy for annual subscriptions?"
+  ]
+}
