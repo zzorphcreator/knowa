@@ -7,7 +7,7 @@
 The naive approach to building AI-powered apps is to load your documents into the prompt and
 let the LLM figure it out. It works in demos. It breaks in production.
 
-A 1,000-page knowledge base is roughly 2–4 million tokens. At current API pricing, sending
+A 1,000-page knowledge base is roughly 1 million tokens. At current API pricing, sending
 that on every request costs dollars per query. At 10,000 queries a day that is tens of
 thousands of dollars a month — for context that is 95% irrelevant to the question being asked.
 As AI usage scales across teams and products, this becomes the dominant cost line.
