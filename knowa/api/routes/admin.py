@@ -1332,7 +1332,7 @@ function renderAnswer(data) {
       const title = (c.title || c.page_id || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
       const isLocal = c.url && c.url.startsWith('file://');
       const href = isLocal
-        ? `/admin/file?path=${encodeURIComponent(c.url.slice(7))}&key=${encodeURIComponent(key())}`
+        ? `/admin/file?path=${encodeURIComponent(decodeURIComponent(c.url.slice(7)))}&key=${encodeURIComponent(key())}`
         : c.url || null;
       const nameEl = href
         ? `<a href="${href}" target="_blank" rel="noopener noreferrer" class="text-slate-700 hover:underline font-medium">${title}</a>`
