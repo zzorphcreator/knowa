@@ -9,7 +9,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python -m spacy download en_core_web_sm
 pip install markdownify          # unlocks Confluence connector tests
-pip install -e .                 # registers `knowa` CLI command
+pip install -e ".[dev]"          # registers `knowa` CLI + installs pytest
 cp .env.example .env             # fill in DATABASE_URL and OPENAI_API_KEY
 docker compose up -d             # start PostgreSQL + pgvector
 ```
