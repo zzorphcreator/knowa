@@ -4,11 +4,26 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 import pytest
 from unittest.mock import MagicMock, patch
 
+# Several sibling test modules stub spaCy so they import without it, and that stub stays in
+# sys.modules for the rest of the run. Import order decides whether this file sees it: when
+# spaCy is genuinely absent, test_graph_backend.py installs a MagicMock first (it sorts
+# earlier), the import below then *succeeds* against the mock, these tests run instead of
+# skipping, and every one that asserts on real entities fails with a misleading
+# "spaCy extracted nothing". Probe for a real module, not just an importable name — clearing
+# sys.modules["spacy"] would not help, since knowa.indexing.graph_extractor is cached too.
 try:
-    from knowa.indexing.graph_extractor import extract_graph, extract_graph_llm
-    SPACY_AVAILABLE = True
-except (ImportError, OSError):
-    SPACY_AVAILABLE = False
+    import spacy  # noqa: F401
+    _SPACY_IS_REAL = not isinstance(spacy, MagicMock)
+except ImportError:
+    _SPACY_IS_REAL = False
+
+SPACY_AVAILABLE = False
+if _SPACY_IS_REAL:
+    try:
+        from knowa.indexing.graph_extractor import extract_graph, extract_graph_llm
+        SPACY_AVAILABLE = True
+    except (ImportError, OSError):
+        pass
 
 pytestmark = pytest.mark.skipif(not SPACY_AVAILABLE, reason="spaCy model not installed")
 

@@ -1,0 +1,19 @@
+{
+  "_comment": "knowa bench input — index vs no-index token comparison. Questions reused from scripts/ablation_questions.json so answers are known to exist in the corpus.",
+  "source": "Ablation Corpus",
+  "no_index_dir": "./ablation_corpus",
+  "questions": [
+    "Which city is Priya Raghunathan based in?",
+    "Which company is the largest Halcyon customer by event volume?",
+    "Who leads the Cirrus team?",
+    "Which city hosts the Aurora team's annual offsite?",
+    "Which bank does Meridian Labs use to run payroll?",
+    "Which city is the lead of the Cirrus team based in?",
+    "In which year did the lead of Project Aurora join Meridian Labs?",
+    "Which product team does the engineer who relocated to Osaka work on?",
+    "Is anyone at Meridian Labs required to attend an office on a particular day?",
+    "What is the Halcyon support SLA for first response on severity-one issues?",
+    "What is a new engineer expected to do on their first day?",
+    "What does Beacon do, and does it store data of its own?"
+  ]
+}

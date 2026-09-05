@@ -29,7 +29,7 @@ between an AI feature that scales and one that breaks your budget.
 Knowa is a hybrid retrieval library and knowledge base server. It ingests documents from local
 directories, Notion, Confluence, and any custom source you connect — storing them as vector
 chunks and full-text pages in PostgreSQL, and as a named-entity knowledge graph in PostgreSQL
-(default), Neo4j, or Kuzu. For each question it retrieves only the most relevant context
+(default), Neo4j, or LadybugDB. For each question it retrieves only the most relevant context
 across all three representations and returns it ready to inject into any LLM or AI pipeline
 you choose.
 
@@ -789,4 +789,4 @@ For full architecture documentation, schema, API spec, cost model, and extension
 
 ## Tech stack
 
-PostgreSQL + pgvector · FastAPI · OpenAI (embeddings + completions) · spaCy (configurable NER model) · tiktoken · Neo4j / Kuzu (optional graph backends) · any OpenAI-compatible LLM for entity enrichment (gpt-4o-mini, Qwen3, Kimi2, etc.)
+PostgreSQL + pgvector · FastAPI · OpenAI (embeddings + completions) · spaCy (configurable NER model) · tiktoken · Neo4j / LadybugDB (optional graph backends) · any OpenAI-compatible LLM for entity enrichment (gpt-4o-mini, Qwen3, Kimi2, etc.)

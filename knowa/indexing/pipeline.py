@@ -41,13 +41,13 @@ def _index_page(page: WikiPage, embedder: Embedder | None = None) -> None:
         child_texts = [c.content for c in child_chunks]
         if embedder is not None:
             child_embeddings = embedder.embed(child_texts)
-            dim = embedder.dimensions
         else:
             child_embeddings = embed_texts(child_texts)
-            dim = settings.embedding_dimensions
 
-        # Parent chunks stored without embedding (fetched by ID)
-        parent_embeddings = [[0.0] * dim] * len(parent_chunks)
+        # Parent chunks are fetched by id, never by similarity, so they get no
+        # vector. Storing a zero vector here put 224 identical rows into the
+        # ivfflat index alongside the children and starved every probe.
+        parent_embeddings: list[list[float] | None] = [None] * len(parent_chunks)
 
         all_chunks = parent_chunks + child_chunks
         all_embeddings = parent_embeddings + child_embeddings

@@ -11,7 +11,7 @@ __pycache__/
 *.so
 *.egg-info/
 dist/
-build/
+/build/
 .eggs/
 *.egg
 
@@ -28,9 +28,13 @@ env/
 htmlcov/
 
 # Local runtime data (generated, not source)
-kuzu_data
-kuzu_data/
-storage/
+ladybug_data
+ladybug_data/
+# Generated test corpora — regenerate with scripts/make_ablation_corpus.py
+ablation_corpus/
+# Scratch space
+tmp/
+/storage/
 wiki/
 cleaned_wiki/
 data/

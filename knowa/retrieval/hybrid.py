@@ -117,6 +117,16 @@ def _format_chunks(
     return "\n\n---\n\n".join(context_parts), parent_tokens_used
 
 
+# The system prompt asks for "Sources: 1, 3" on its own line at the very end, but the model
+# routinely appends it to the last sentence instead ("...by event volume. Sources: 28"). Both
+# forms have to be recognised — requiring a leading newline left the suffix sitting in the
+# answer text and silently dropped citation filtering back to "everything retrieved".
+# The (?:^|(?<=\s)) guard stops the pattern firing inside a word such as "Datasources:".
+_SOURCES_PREFIX = r'(?:^|(?<=\s))\*{0,2}Sources\*{0,2}\s*:'
+# Anchored form used on the complete answer: the suffix must be the final line.
+_SOURCES_SUFFIX_RE = re.compile(_SOURCES_PREFIX + r'\s*([^\n]*?)\s*$', re.IGNORECASE)
+
+
 def _extract_cited_sources(
     raw_answer: str,
     numbered_sources: list[dict],
@@ -124,7 +134,7 @@ def _extract_cited_sources(
     """Parse 'Sources: N, M, ...' appended by the LLM.
     Returns (clean_answer, citations). Falls back to all retrieved sources if
     the LLM didn't follow the format."""
-    m = re.search(r'\n+Sources:\s*([^\n]+)\s*$', raw_answer, re.IGNORECASE)
+    m = _SOURCES_SUFFIX_RE.search(raw_answer)
     if not m:
         # LLM ignored the instruction — fall back to all retrieved sources
         return raw_answer.strip(), [
@@ -155,8 +165,14 @@ def _format_graph(graph_results: list[dict]) -> str:
     return "\n".join(lines)
 
 
-# Matches the "Sources: N, M" suffix the LLM appends at the end of indexed answers.
-_SOURCES_PATTERN = re.compile(r'\n+\s*Sources:', re.IGNORECASE)
+# Unanchored form used while streaming, where the numbers have not arrived yet. It drops the
+# `^` alternative on purpose: the streaming buffer holds only the last _TAIL_SIZE characters,
+# so its position 0 is an arbitrary cut inside the text, and `^` there matched the tail of
+# words like "datasources:" — truncating the answer mid-sentence. Requiring a real preceding
+# space is safe because the buffer always retains it (" Sources:" is 9 chars, well under
+# _TAIL_SIZE). An answer that opens with the suffix and nothing else streams through
+# unstripped; _extract_cited_sources still parses it off the completed text.
+_SOURCES_PATTERN = re.compile(r'(?<=\s)\*{0,2}Sources\*{0,2}\s*:', re.IGNORECASE)
 # Keep this many trailing chars buffered to catch the pattern split across chunks.
 _TAIL_SIZE = 24
 
@@ -167,20 +183,32 @@ def _prepare_query(
     source_id: str | None,
     use_index: bool,
     raw_context: str | None,
+    use_fts: bool = True,
+    use_graph: bool = True,
 ) -> dict:
-    """Run retrieval and build the messages list. Shared by query() and stream_query()."""
+    """Run retrieval and build the messages list. Shared by query() and stream_query().
+
+    use_fts / use_graph disable individual retrieval paths for ablation experiments.
+    Both default to True, so normal callers are unaffected. Vector search is always on
+    when use_index is True — it is the baseline arm, not an ablatable path."""
     if use_index:
         search_terms = _extract_search_terms(question)
         with ThreadPoolExecutor(max_workers=3) as pool:
             f_vector = pool.submit(_run_vector_search, question, source_id)
-            f_fts = pool.submit(search_pages, question, settings.top_k_pages, source_id)
-            f_graph = pool.submit(
-                get_graph_backend().search_many,
-                search_terms[:6], settings.top_k_graph, source_id,
+            f_fts = (
+                pool.submit(search_pages, question, settings.top_k_pages, source_id)
+                if use_fts else None
+            )
+            f_graph = (
+                pool.submit(
+                    get_graph_backend().search_many,
+                    search_terms[:6], settings.top_k_graph, source_id,
+                )
+                if use_graph else None
             )
             child_results, parents = f_vector.result()
-            page_results = f_fts.result()
-            graph_results = f_graph.result()
+            page_results = f_fts.result() if f_fts is not None else []
+            graph_results = f_graph.result() if f_graph is not None else []
 
         all_page_ids = list(dict.fromkeys(
             [r["page_id"] for r in child_results if r.get("page_id")] +
@@ -253,6 +281,7 @@ def _prepare_query(
         "graph_results": graph_results,
         "rag_tokens": rag_tokens,
         "page_context": page_context,
+        "graph_context": graph_context,
     }
 
 
@@ -358,6 +387,7 @@ def _build_result(
     graph_results = prepared["graph_results"]
     rag_tokens = prepared["rag_tokens"]
     page_context = prepared["page_context"]
+    graph_context = prepared.get("graph_context", "")
 
     if use_index:
         answer, citations = _extract_cited_sources(raw_answer, numbered_sources)
@@ -365,7 +395,8 @@ def _build_result(
         answer, citations = raw_answer.strip(), []
 
     page_context_tokens = len(page_context) // 4
-    context_tokens_used = rag_tokens + page_context_tokens
+    graph_context_tokens = len(graph_context) // 4
+    context_tokens_used = rag_tokens + page_context_tokens + graph_context_tokens
     if use_index:
         db_stats = _get_token_stats_cached(source_id)
         full_content_tokens = int(db_stats.get("full_content_tokens") or 0)
@@ -415,6 +446,7 @@ def _build_result(
             "token_breakdown": {
                 "vector_tokens": rag_tokens,
                 "fts_tokens": page_context_tokens,
+                "graph_tokens": graph_context_tokens,
                 "full_db_tokens": full_content_tokens,
             },
         }
@@ -430,6 +462,8 @@ def query(
     debug: bool = False,                    # include retrieval_path in result
     use_index: bool = True,                 # False = use raw_context instead of retrieval
     raw_context: str | None = None,         # pre-loaded document text for use_index=False
+    use_fts: bool = True,                   # False = skip the PageIndex/FTS path (ablation)
+    use_graph: bool = True,                 # False = skip the entity graph path (ablation)
 ) -> dict:
     """
     Hybrid retrieval across all three indexes, then synthesize with OpenAI.
@@ -439,7 +473,10 @@ def query(
       - with_chunks: answer + raw retrieved chunks with scores
       - full: all of the above
     """
-    prepared = _prepare_query(question, history, source_id, use_index, raw_context)
+    prepared = _prepare_query(
+        question, history, source_id, use_index, raw_context,
+        use_fts=use_fts, use_graph=use_graph,
+    )
     prepared["use_index"] = use_index
 
     response = _get_client().chat.completions.create(
@@ -459,6 +496,8 @@ def stream_query(
     debug: bool = False,
     use_index: bool = True,
     raw_context: str | None = None,
+    use_fts: bool = True,
+    use_graph: bool = True,
 ) -> Iterator[str | dict]:
     """
     Streaming version of query(). Yields:
@@ -466,7 +505,10 @@ def stream_query(
     - dict: final metadata event (always last), identified by {"_final": True}
              contains answer, citations, token_stats, and optionally retrieval_path
     """
-    prepared = _prepare_query(question, history, source_id, use_index, raw_context)
+    prepared = _prepare_query(
+        question, history, source_id, use_index, raw_context,
+        use_fts=use_fts, use_graph=use_graph,
+    )
     prepared["use_index"] = use_index
 
     stream = _get_client().chat.completions.create(
@@ -490,7 +532,7 @@ def stream_query(
         m = _SOURCES_PATTERN.search(pending)
         if m:
             sources_started = True
-            before = pending[:m.start()]
+            before = pending[:m.start()].rstrip()
             if before:
                 yield before
         else:

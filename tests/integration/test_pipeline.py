@@ -129,7 +129,7 @@ def test_graph_extraction_and_storage(fixture_path):
 
     content = open(f"{fixture_path}/handbook_page.md").read()
     upsert_page(_fake_page("hb-001", "Handbook", content))
-    nodes, edges = extract_graph("hb-001", content)
+    nodes, edges = extract_graph("hb-001", "test-workspace", content)
 
     if nodes:
         backend = get_graph_backend()

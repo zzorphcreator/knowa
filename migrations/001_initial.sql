@@ -38,9 +38,9 @@ CREATE TABLE IF NOT EXISTS chunks (
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_page ON chunks(page_id);
 CREATE INDEX IF NOT EXISTS idx_chunks_parent ON chunks(parent_id);
-CREATE INDEX IF NOT EXISTS idx_chunks_embedding ON chunks
-    USING ivfflat (embedding vector_cosine_ops)
-    WITH (lists = 100);
+-- The vector index is created in 004_vector_index.sql, not here. Creating it in this
+-- file meant run_migrations() built it on an empty table at first startup, which left
+-- ivfflat's centroids computed over no rows. See CLAUDE.md "Known issues".
 
 -- Graph nodes
 CREATE TABLE IF NOT EXISTS graph_nodes (

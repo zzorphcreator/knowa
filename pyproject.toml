@@ -27,7 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 neo4j = ["neo4j>=5"]
-kuzu = ["kuzu>=0.4"]
+ladybug = ["ladybug>=0.20"]
 st = ["sentence-transformers>=2.7"]
 
 [project.scripts]

@@ -6,8 +6,14 @@ from unittest.mock import MagicMock, patch, call
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
-# spaCy is an optional heavy dep; mock it so pipeline imports cleanly without it
-if "spacy" not in sys.modules:
+# spaCy is an optional heavy dep; stub it so pipeline imports cleanly without it.
+# Import the real package when present — a bare `"spacy" not in sys.modules` check would
+# install the mock whenever spacy merely hasn't been imported yet, and that mock leaks to
+# every test module that imports spacy afterwards (test_graph_extractor.py finds zero
+# entities against a MagicMock).
+try:
+    import spacy  # noqa: F401
+except ImportError:
     sys.modules["spacy"] = MagicMock()
 
 with patch.dict(os.environ, {

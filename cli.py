@@ -435,8 +435,8 @@ def cmd_debug(args: argparse.Namespace) -> int:
     from knowa.config import settings
     backend_name = settings.graph_backend.lower()
     print(f"Graph backend: {backend_name}", end="")
-    if backend_name == "kuzu":
-        print(f"  (path: {settings.kuzu_path})")
+    if backend_name == "ladybug":
+        print(f"  (path: {settings.ladybug_path})")
     elif backend_name == "neo4j":
         print(f"  ({settings.neo4j_uri})")
     else:
@@ -447,8 +447,8 @@ def cmd_debug(args: argparse.Namespace) -> int:
     except RuntimeError as exc:
         if "lock" in str(exc).lower():
             print(f"  Cannot open {backend_name} database: file is locked by another process.")
-            if backend_name == "kuzu":
-                print("  Kuzu is an embedded database — only one process can hold it open at a time.")
+            if backend_name == "ladybug":
+                print("  LadybugDB is an embedded database — only one process can hold it open at a time.")
                 print("  If the API server is running, stop it first, then retry 'knowa debug'.")
                 print("  Alternatively, switch to GRAPH_BACKEND=postgres for concurrent CLI+server access.")
         else:
@@ -595,6 +595,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
     SEP = "─" * 72
     idx_times: list[float] = []
     raw_times: list[float] = []
+    idx_tokens: list[int] = []
+    raw_tokens: list[int] = []
 
     for i, question in enumerate(questions, 1):
         print(SEP)
@@ -610,6 +612,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
             stats = r_idx.get("token_stats", {})
             ctx = stats.get("context_tokens_used", 0)
             pct = stats.get("savings_pct", 0)
+            idx_tokens.append(ctx)
             for line in r_idx["answer"].splitlines():
                 print(f"  {line}")
             print(f"  [{ctx:,} tokens · {pct}% savings · {elapsed_idx:.1f}s]")
@@ -628,6 +631,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
                 raw_times.append(elapsed_raw)
                 stats = r_raw.get("token_stats", {})
                 ctx = stats.get("context_tokens_used", 0)
+                raw_tokens.append(ctx)
                 for line in r_raw["answer"].splitlines():
                     print(f"  {line}")
                 print(f"  [{_fmt_tokens(ctx)} tokens · no index · {elapsed_raw:.1f}s]")
@@ -651,6 +655,26 @@ def cmd_bench(args: argparse.Namespace) -> int:
         diff = avg_idx - avg_raw
         label = f"{abs(diff):.1f}s {'slower' if diff > 0 else 'faster'} with index"
         print(f"\n  {label}")
+
+    # ── context tokens: the actual point of the comparison ────────────────────
+    if idx_tokens:
+        avg_idx_tok = sum(idx_tokens) / len(idx_tokens)
+        print(f"\n  Context tokens per query")
+        print(f"    with index:    {avg_idx_tok:>10,.0f} avg  "
+              f"(min {min(idx_tokens):,} · max {max(idx_tokens):,})")
+    if raw_tokens:
+        avg_raw_tok = sum(raw_tokens) / len(raw_tokens)
+        print(f"    without index: {avg_raw_tok:>10,.0f} avg  "
+              f"(min {min(raw_tokens):,} · max {max(raw_tokens):,})")
+    if idx_tokens and raw_tokens and avg_raw_tok:
+        saved = avg_raw_tok - avg_idx_tok
+        pct = saved / avg_raw_tok * 100
+        line = f"\n    {saved:,.0f} fewer tokens per query with the index ({pct:.1f}% reduction"
+        if avg_idx_tok:
+            line += f", {avg_raw_tok / avg_idx_tok:.0f}x smaller"
+        print(line + ")")
+        print(f"    across {len(idx_tokens)} question(s): "
+              f"{sum(raw_tokens) - sum(idx_tokens):,} tokens saved in total")
     print()
     return 0
 

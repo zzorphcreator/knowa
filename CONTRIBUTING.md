@@ -62,7 +62,7 @@ No formatter is enforced yet. Follow the style of the surrounding code:
 - **PyPI packaging** — several blockers documented in `README.md` under "PyPI publishing" in `CLAUDE.md`
 - **New source connectors** — implement the `WikiSource` ABC in `knowa/connectors/`
 - **Embedder backends** — implement the `Embedder` protocol in `knowa/embedders/`
-- **Graph backend improvements** — Neo4j and Kuzu backends in `knowa/storage/`
+- **Graph backend improvements** — Neo4j and LadybugDB backends in `knowa/storage/`
 - **Test coverage** — integration tests for the API routes are thin
 
 ## Questions

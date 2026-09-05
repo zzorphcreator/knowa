@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     entity_llm_base_url: str = ""         # blank = OpenAI; set for Qwen/Kimi2 endpoints
     entity_llm_concurrency: int = 5       # max parallel LLM calls during indexing
 
-    # Graph backend: postgres | neo4j | kuzu
+    # Graph backend: postgres | neo4j | ladybug
     graph_backend: str = "postgres"
 
     # Neo4j (required when graph_backend=neo4j)
@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     neo4j_username: str = "neo4j"
     neo4j_password: str = ""
 
-    # Kuzu embedded graph DB path (used when graph_backend=kuzu)
-    kuzu_path: str = "./kuzu_data"
+    # LadybugDB embedded graph DB path (used when graph_backend=ladybug)
+    ladybug_path: str = "./ladybug_data"
 
 settings = Settings()

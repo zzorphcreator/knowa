@@ -66,6 +66,20 @@ def test_upsert_chunks_calls_execute_per_chunk():
     assert cur.execute.call_count == 2
 
 
+def test_upsert_chunks_passes_none_embedding_through_as_null():
+    """Parent chunks carry no vector. A zero vector would land in the ivfflat
+    index alongside the children and starve every probe — see 004_vector_index.sql."""
+    get_conn, cur = _make_mock()
+    chunks = [_chunk("p1", chunk_type="parent"), _chunk("c1")]
+    embeddings = [None, [0.2] * 3]
+    with patch.object(chunk_store, "get_conn", get_conn):
+        chunk_store.upsert_chunks(chunks, embeddings)
+    parent_params = cur.execute.call_args_list[0][0][1]
+    child_params = cur.execute.call_args_list[1][0][1]
+    assert parent_params[6] is None
+    assert child_params[6] == "[0.2, 0.2, 0.2]"
+
+
 def test_upsert_chunks_empty_list_makes_no_db_calls():
     get_conn, cur = _make_mock()
     with patch.object(chunk_store, "get_conn", get_conn):
