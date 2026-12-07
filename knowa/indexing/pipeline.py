@@ -12,7 +12,14 @@ from knowa.indexing.chunker import chunk_page
 from knowa.indexing.embedder import embed_texts
 from knowa.indexing.graph_extractor import extract_graph, extract_graph_llm
 from knowa.storage.chunk_store import delete_chunks_for_page, upsert_chunks
+from knowa.storage.db import adjust_embedding_column
 from knowa.storage.graph_backend import get_graph_backend
+from knowa.storage.index_metadata import (
+    align_empty_index_column,
+    record_runtime_metadata,
+    runtime_embedder_info,
+    validate_embedding_compat,
+)
 from knowa.storage.page_store import delete_page, upsert_page
 from knowa.storage.sync_store import get_last_synced, set_last_synced
 
@@ -89,9 +96,18 @@ def run_incremental_sync(
     embedder: Embedder | None = None,
     workers: int = 1,
     worker_status_callback: Callable[[int, str | None], None] | None = None,
+    _skip_validation: bool = False,
 ) -> dict:
-    """Sync only pages changed since last run. Returns stats."""
+    """Sync only pages changed since last run. Returns stats.
+
+    Raises :class:`knowa.exceptions.EmbeddingMismatchError` before writing any
+    chunks when the runtime ``(model_name, dimensions)`` differs from the
+    stored index configuration. Recover with ``run_full_rebuild()``.
+    """
     _embedder = embedder or _default_embedder()
+    if not _skip_validation:
+        validate_embedding_compat(_embedder)
+        align_empty_index_column(runtime_embedder_info(_embedder)[2])
     last_synced = get_last_synced(source.source_id)
     started_at = datetime.now(timezone.utc)
 
@@ -228,6 +244,8 @@ def run_incremental_sync(
                 stats["errors"] += 1
 
     set_last_synced(source.source_id, source.source_type, started_at, label=label)
+    if not _skip_validation:
+        record_runtime_metadata(_embedder)
     logger.info("Sync complete for %s: %s", source.source_id, stats)
     return stats
 
@@ -237,8 +255,14 @@ def run_single_page(
     page_id: str,
     embedder: Embedder | None = None,
 ) -> dict:
-    """Fetch and index a page and all its sub-pages recursively. Returns stats."""
+    """Fetch and index a page and all its sub-pages recursively. Returns stats.
+
+    Raises :class:`knowa.exceptions.EmbeddingMismatchError` before writing any
+    chunks when the runtime embedder config differs from the stored index.
+    """
     _embedder = embedder or _default_embedder()
+    validate_embedding_compat(_embedder)
+    align_empty_index_column(runtime_embedder_info(_embedder)[2])
     stats: dict = {"indexed": 0, "errors": 0}
     indexed_pages: list[WikiPage] = []
     for page in source.fetch_page_recursive(page_id):
@@ -251,6 +275,7 @@ def run_single_page(
             logger.error("Failed to index page %s: %s", page.id, exc)
             stats["errors"] += 1
     _llm_graph_pass(indexed_pages, stats)
+    record_runtime_metadata(_embedder)
     return stats
 
 
@@ -262,12 +287,39 @@ def run_full_rebuild(
     workers: int = 1,
     worker_status_callback: Callable[[int, str | None], None] | None = None,
 ) -> dict:
-    """Force a full re-index regardless of last sync time."""
+    """Force a full re-index regardless of last sync time.
+
+    The full rebuild is the recovery path for an
+    :class:`knowa.exceptions.EmbeddingMismatchError`: callers pass ``full``
+    explicitly (CLI ``--full`` with a confirmation prompt, API
+    ``?full=true``, library ``full=True``), which counts as the user's
+    confirmation to discard and regenerate embeddings. The ``vector(N)``
+    column is resized when needed and the stored metadata is overwritten on
+    completion (superseded rows are retained for audit).
+    """
+    _embedder = embedder or _default_embedder()
+    _, _, _dims = runtime_embedder_info(_embedder)
+    if adjust_embedding_column(_dims):
+        logger.warning(
+            "Full rebuild of %s resized chunks.embedding and cleared ALL stored "
+            "embeddings — re-index every other source afterwards.",
+            source.source_id,
+        )
     from knowa.storage.db import get_conn
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("DELETE FROM sync_state WHERE source_id = %s", (source.source_id,))
-    return run_incremental_sync(source, progress_callback=progress_callback, label=label, embedder=embedder, workers=workers, worker_status_callback=worker_status_callback)
+    stats = run_incremental_sync(
+        source,
+        progress_callback=progress_callback,
+        label=label,
+        embedder=_embedder,
+        workers=workers,
+        worker_status_callback=worker_status_callback,
+        _skip_validation=True,
+    )
+    record_runtime_metadata(_embedder)
+    return stats
 
 
 def clear_source(source_id: str) -> int:

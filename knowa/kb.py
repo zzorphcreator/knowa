@@ -27,8 +27,13 @@ class KnowledgeBase:
         kb.index("/path/to/docs")   # indexed with ST embeddings
         context = kb.get_context("...")  # retrieved with same ST embedder
 
-    Note: embedder.dimensions must match EMBEDDING_DIMENSIONS in your database.
-    Mixing embedders between index and query calls will produce incorrect results.
+    Note: the runtime ``(model_name, dimensions)`` must match the configuration
+    the index was built with. Incremental ``index()`` calls as well as
+    ``retrieve()``/``get_context()`` raise
+    :class:`knowa.exceptions.EmbeddingMismatchError` — before writing or
+    querying anything — when they differ, with instructions to either revert
+    the config or run ``index(..., full=True)`` (explicit confirmation to
+    discard and regenerate all embeddings).
     """
 
     def __init__(
@@ -58,6 +63,10 @@ class KnowledgeBase:
 
         Returns:
             Stats dict with keys ``indexed``, ``deleted``, ``errors``, ``full_rebuild``.
+
+        Raises:
+            knowa.exceptions.EmbeddingMismatchError: when ``full`` is False and
+                the runtime embedder config differs from the stored index.
         """
         from knowa.connectors.local import LocalDirectoryConnector
         from knowa.indexing.pipeline import run_full_rebuild, run_incremental_sync

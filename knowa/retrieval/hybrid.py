@@ -8,6 +8,11 @@ from knowa.config import settings
 from knowa.indexing.embedder import embed_query
 from knowa.storage.chunk_store import get_parent_chunks_batch, get_token_stats, search_chunks
 from knowa.storage.graph_backend import get_graph_backend
+from knowa.storage.index_metadata import (
+    align_empty_index_column,
+    runtime_embedder_info,
+    validate_embedding_compat,
+)
 from knowa.storage.page_store import get_pages_by_ids, search_pages
 
 _client: OpenAI | None = None
@@ -296,8 +301,14 @@ def retrieve(
 
     embedder must match the one used at index time (same model / dimensions).
     source_id accepts either a raw source_id or a friendly label.
+
+    Raises :class:`knowa.exceptions.EmbeddingMismatchError` before querying
+    when the runtime embedder config differs from the stored index.
     """
     from knowa.retrieval.types import RetrievedChunk
+
+    validate_embedding_compat(embedder)
+    align_empty_index_column(runtime_embedder_info(embedder)[2])
 
     search_terms = _extract_search_terms(question)
 
@@ -472,7 +483,14 @@ def query(
       - with_citations: answer + source page citations (filtered to sources the LLM used)
       - with_chunks: answer + raw retrieved chunks with scores
       - full: all of the above
+
+    Raises :class:`knowa.exceptions.EmbeddingMismatchError` before querying
+    when the runtime embedder config differs from the stored index
+    (skipped when use_index=False, which runs no vector search).
     """
+    if use_index:
+        validate_embedding_compat(None)
+        align_empty_index_column(runtime_embedder_info(None)[2])
     prepared = _prepare_query(
         question, history, source_id, use_index, raw_context,
         use_fts=use_fts, use_graph=use_graph,
@@ -504,7 +522,33 @@ def stream_query(
     - str: answer tokens as they arrive; the 'Sources: N' suffix is held back
     - dict: final metadata event (always last), identified by {"_final": True}
              contains answer, citations, token_stats, and optionally retrieval_path
+
+    Raises :class:`knowa.exceptions.EmbeddingMismatchError` immediately (before
+    returning the iterator) when the runtime embedder config differs from the
+    stored index (skipped when use_index=False, which runs no vector search).
     """
+    if use_index:
+        validate_embedding_compat(None)
+        align_empty_index_column(runtime_embedder_info(None)[2])
+    return _stream_query_inner(
+        question, response_mode, history, source_id, debug,
+        use_index, raw_context, use_fts, use_graph,
+    )
+
+
+def _stream_query_inner(
+    question: str,
+    response_mode: str = "with_citations",
+    history: list[dict] | None = None,
+    source_id: str | None = None,
+    debug: bool = False,
+    use_index: bool = True,
+    raw_context: str | None = None,
+    use_fts: bool = True,
+    use_graph: bool = True,
+) -> Iterator[str | dict]:
+    """Generator behind stream_query(). Validation happens in the wrapper so a
+    mismatch raises eagerly on call instead of on first iteration."""
     prepared = _prepare_query(
         question, history, source_id, use_index, raw_context,
         use_fts=use_fts, use_graph=use_graph,

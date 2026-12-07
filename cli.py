@@ -97,6 +97,7 @@ Commands:
 
 Options:
   index --full                   Force a full rebuild (ignore last-sync state)
+  index --yes / -y               Skip the confirmation prompt when --full changes embedder config
   index --name <label>           Attach a friendly label to this source
   index --workers <N>            Number of parallel indexing threads (default: 1)
   index --verbose / -v           Show raw debug output instead of progress bar
@@ -198,12 +199,25 @@ def cmd_list(args: argparse.Namespace) -> int:
 # ── index ─────────────────────────────────────────────────────────────────────
 
 def cmd_index(args: argparse.Namespace) -> int:
+    """Index wrapper: render an embedding mismatch as a clean warning (no traceback)."""
+    from knowa.exceptions import EmbeddingMismatchError
+
+    try:
+        return _cmd_index_inner(args)
+    except EmbeddingMismatchError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def _cmd_index_inner(args: argparse.Namespace) -> int:
     _setup_logging(args.verbose)
 
     from pathlib import Path
+    from knowa.exceptions import EmbeddingMismatchError
     from knowa.storage.db import run_migrations
     from knowa.connectors.local import SUPPORTED_EXTENSIONS, LocalDirectoryConnector
     from knowa.indexing.pipeline import run_full_rebuild, run_incremental_sync
+    from knowa.storage.index_metadata import validate_embedding_compat
     from knowa.storage.sync_store import get_last_synced
 
     try:
@@ -213,6 +227,33 @@ def cmd_index(args: argparse.Namespace) -> int:
         return 1
 
     run_migrations()
+
+    # Fail fast on an embedder mismatch, before scanning or writing anything.
+    # A full rebuild is the recovery path, but it discards all stored
+    # embeddings, so it asks for confirmation unless --yes was given.
+    if args.full:
+        if not getattr(args, "yes", False):
+            try:
+                validate_embedding_compat(None)
+            except EmbeddingMismatchError as exc:
+                print(str(exc), file=sys.stderr)
+                try:
+                    answer = input(
+                        "Rebuild the entire index with the new embedder configuration? "
+                        "This deletes and regenerates all stored embeddings. "
+                        "Continue? [y/N] "
+                    ).strip().lower()
+                except EOFError:
+                    answer = ""
+                if answer != "y":
+                    print("Aborted.")
+                    return 1
+    else:
+        try:
+            validate_embedding_compat(None)
+        except EmbeddingMismatchError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     label: str | None = getattr(args, "name", None) or None
 
@@ -590,6 +631,7 @@ def cmd_bench(args: argparse.Namespace) -> int:
     print(f"\nRunning {len(questions)} question(s)…\n")
 
     # ── run questions ─────────────────────────────────────────────────────────
+    from knowa.exceptions import EmbeddingMismatchError
     from knowa.retrieval.hybrid import query
 
     SEP = "─" * 72
@@ -616,6 +658,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
             for line in r_idx["answer"].splitlines():
                 print(f"  {line}")
             print(f"  [{ctx:,} tokens · {pct}% savings · {elapsed_idx:.1f}s]")
+        except EmbeddingMismatchError as exc:
+            print(f"  {exc}")
         except Exception as exc:
             print(f"  Error: {exc}")
 
@@ -766,6 +810,7 @@ def _print_answer(result: dict, elapsed: float | None = None) -> None:
 def cmd_chat(args: argparse.Namespace) -> int:
     _setup_logging(False)
 
+    from knowa.exceptions import EmbeddingMismatchError
     from knowa.storage.db import run_migrations
     from knowa.retrieval.hybrid import stream_query
 
@@ -824,6 +869,9 @@ def cmd_chat(args: argparse.Namespace) -> int:
                         print("\r" + " " * 12 + "\r", end="")  # clear "Thinking…"
                         print()
                     print(item, end="", flush=True)
+        except EmbeddingMismatchError as exc:
+            print(f"\r{exc}", file=sys.stderr)
+            return None
         except Exception as exc:
             print(f"\rError: {exc}", file=sys.stderr)
             return None
@@ -928,6 +976,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help="Show raw debug output instead of the progress bar",
+    )
+    index_p.add_argument(
+        "--yes", "-y",
+        action="store_true",
+        default=False,
+        help="Skip the confirmation prompt when --full changes the embedder configuration",
     )
     index_p.set_defaults(func=cmd_index)
 

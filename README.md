@@ -432,7 +432,7 @@ async def ask(question: str, source: str | None = None, kb: KnowledgeBase = Depe
 | Concern | Guidance |
 |---|---|
 | **Embedder reuse** | Create one `KnowledgeBase` per process and reuse it. Re-creating per request is wasteful. |
-| **Dimension consistency** | Set `EMBEDDING_DIMENSIONS` before the first `index()` call. Changing the embedder later requires a full rebuild — mixing dimensions returns wrong results silently. |
+| **Dimension consistency** | Set `EMBEDDING_DIMENSIONS` before the first `index()` call. The config is recorded in `index_metadata` and enforced: incremental `index()` / queries raise `EmbeddingMismatchError` on a `(model, dimensions)` change instead of silently corrupting results. Recover with `index(path, full=True)` (or `knowa index <path> --full`, `POST /admin/rebuild?full=true`). |
 | **Thread safety** | `KnowledgeBase` is safe to call from multiple threads — the `psycopg2` pool is thread-safe. |
 | **Async blocking** | Use `asyncio.to_thread(kb.retrieve, ...)` in async frameworks. |
 | **Context size** | `get_context()` returns all retrieved chunks untruncated. For small context windows, filter by `score` and pass `format_context(filtered)`. |

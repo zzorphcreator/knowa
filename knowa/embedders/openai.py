@@ -19,6 +19,11 @@ class OpenAIEmbedder:
         self._batch_size = batch_size
         self._client: OpenAI | None = None
 
+    @property
+    def model_name(self) -> str:
+        """Embedding model id, e.g. 'text-embedding-3-small'."""
+        return self._model
+
     def _get_client(self) -> OpenAI:
         if self._client is None:
             self._client = OpenAI(api_key=self._api_key)

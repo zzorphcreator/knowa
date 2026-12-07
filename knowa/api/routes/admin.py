@@ -11,9 +11,11 @@ from knowa.api.middleware.auth import require_api_key
 from knowa.connectors.confluence import ConfluenceConnector
 from knowa.connectors.local import LocalDirectoryConnector
 from knowa.connectors.notion import NotionConnector
+from knowa.exceptions import EmbeddingMismatchError
 from knowa.indexing.pipeline import run_full_rebuild, run_incremental_sync, run_single_page
 from knowa.storage.chunk_store import get_token_stats
 from knowa.storage.db import get_conn
+from knowa.storage.index_metadata import validate_embedding_compat
 from knowa.storage.page_store import list_pages_by_source
 
 router = APIRouter()
@@ -27,6 +29,16 @@ class RebuildResponse(BaseModel):
 
 class IndexLocalDirRequest(BaseModel):
     directory: str
+
+
+def _ensure_embeddings_compatible() -> None:
+    """Reject incremental indexing with HTTP 409 when the runtime embedder
+    config differs from the stored index. Full rebuilds (explicit user
+    confirmation via ``full=true``) bypass this check."""
+    try:
+        validate_embedding_compat(None)
+    except EmbeddingMismatchError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 def _get_sources():
@@ -118,6 +130,8 @@ async def index_single_page(
     _: str = Depends(require_api_key),
 ) -> RebuildResponse:
     """Index a single Notion page by ID without affecting sync state."""
+    _ensure_embeddings_compatible()
+
     def _run(pid: str):
         sources = _get_sources()
         for source in sources:
@@ -146,6 +160,9 @@ async def index_local_dir(
         source = LocalDirectoryConnector(request.directory)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+    if not full:
+        _ensure_embeddings_compatible()
 
     def _run(src: LocalDirectoryConnector, do_full: bool):
         try:
@@ -176,6 +193,8 @@ async def trigger_rebuild(
     Pass ?source_type=notion|confluence|local to limit to one source type.
     Pass ?source_id=<path> together with source_type=local to target a specific local directory.
     """
+    if not full:
+        _ensure_embeddings_compatible()
     background_tasks.add_task(_run_rebuild, full=full, source_type=source_type, source_id=source_id)
     mode = "full rebuild" if full else "incremental sync"
     scope = f" for {source_type or source_id}" if (source_type or source_id) else " for all sources"

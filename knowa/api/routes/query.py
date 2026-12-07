@@ -3,13 +3,15 @@ import json
 import threading
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from knowa.api.middleware.auth import require_api_key
+from knowa.exceptions import EmbeddingMismatchError
 from knowa.retrieval.hybrid import query as hybrid_query
 from knowa.retrieval.hybrid import stream_query as hybrid_stream_query
+from knowa.storage.index_metadata import validate_embedding_compat
 
 router = APIRouter()
 
@@ -54,11 +56,14 @@ async def query_endpoint(
     request: QueryRequest,
     _: str = Depends(require_api_key),
 ) -> QueryResponse:
-    result = hybrid_query(
-        question=request.question,
-        response_mode=request.response_mode,
-        source_id=request.source_id,
-    )
+    try:
+        result = hybrid_query(
+            question=request.question,
+            response_mode=request.response_mode,
+            source_id=request.source_id,
+        )
+    except EmbeddingMismatchError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     ts = result.get("token_stats")
     return QueryResponse(
         answer=result["answer"],
@@ -81,6 +86,13 @@ async def query_stream_endpoint(
     The sync OpenAI generator runs in a background thread so it never blocks the
     async event loop (which would freeze other API requests while streaming).
     """
+    # Validate eagerly so a mismatch returns HTTP 409 instead of a 200 stream
+    # carrying an error event.
+    try:
+        validate_embedding_compat(None)
+    except EmbeddingMismatchError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
     async def generate_sse():
         loop = asyncio.get_event_loop()
         q: asyncio.Queue = asyncio.Queue()
