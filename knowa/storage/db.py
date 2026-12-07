@@ -84,42 +84,37 @@ def run_migrations(migrations_dir: str = "migrations") -> None:
                 path = os.path.join(migrations_dir, filename)
                 with open(path) as f:
                     cur.execute(f.read())
-    ensure_embedding_dimension()
 
 
-def ensure_embedding_dimension() -> None:
-    """Alter chunks.embedding column type if EMBEDDING_DIMENSIONS has changed.
+def embedding_column_dimension(cur) -> int | None:
+    """N from the chunks.embedding column type vector(N), or None if not declared."""
+    cur.execute(
+        "SELECT format_type(atttypid, atttypmod) FROM pg_attribute "
+        "WHERE attrelid = 'chunks'::regclass "
+        "  AND attname = 'embedding' AND attnum > 0"
+    )
+    row = cur.fetchone()
+    m = re.search(r'vector\((\d+)\)', (row[0] if row else None) or "")
+    return int(m.group(1)) if m else None
 
-    Changing dimensions after initial indexing clears all stored embeddings —
-    a full rebuild is required afterwards.
+
+def resize_embedding_column(cur, dim: int) -> None:
+    """Retype chunks.embedding to vector(dim). Clears every stored embedding.
+
+    Only called for an empty index or a confirmed full rebuild — never at
+    startup, where it used to wipe a live index whenever .env changed.
     """
-    dim = settings.embedding_dimensions
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT format_type(atttypid, atttypmod) FROM pg_attribute "
-                "WHERE attrelid = 'chunks'::regclass "
-                "  AND attname = 'embedding' AND attnum > 0"
-            )
-            row = cur.fetchone()
-            if not row:
-                return
-            m = re.search(r'vector\((\d+)\)', row[0] or "")
-            if not m or int(m.group(1)) == dim:
-                return
-            old_dim = int(m.group(1))
-            logger.warning(
-                "Embedding dimension changed %d → %d. "
-                "Clearing all embeddings — run a full rebuild to re-index.",
-                old_dim, dim,
-            )
-            cur.execute("DROP INDEX IF EXISTS idx_chunks_embedding")
-            cur.execute("DROP INDEX IF EXISTS idx_chunks_embedding_child")
-            cur.execute(
-                f"ALTER TABLE chunks ALTER COLUMN embedding "
-                f"TYPE vector({dim}) USING NULL"
-            )
-            _create_vector_index(cur)
+    old_dim = embedding_column_dimension(cur)
+    if old_dim is None or old_dim == dim:
+        return
+    logger.warning("Resizing chunks.embedding vector(%d) → vector(%d).", old_dim, dim)
+    cur.execute("DROP INDEX IF EXISTS idx_chunks_embedding")
+    cur.execute("DROP INDEX IF EXISTS idx_chunks_embedding_child")
+    cur.execute(
+        f"ALTER TABLE chunks ALTER COLUMN embedding "
+        f"TYPE vector({int(dim)}) USING NULL"
+    )
+    _create_vector_index(cur)
 
 
 def _create_vector_index(cur) -> None:

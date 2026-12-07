@@ -27,8 +27,10 @@ class KnowledgeBase:
         kb.index("/path/to/docs")   # indexed with ST embeddings
         context = kb.get_context("...")  # retrieved with same ST embedder
 
-    Note: embedder.dimensions must match EMBEDDING_DIMENSIONS in your database.
-    Mixing embedders between index and query calls will produce incorrect results.
+    The embedder (model and dimensions) used for the first index run is recorded in
+    the database. index(), retrieve() and get_context() raise
+    :class:`knowa.EmbeddingMismatchError` if a different embedder is used later;
+    switch embedders with ``index(path, full=True)``.
     """
 
     def __init__(
@@ -54,10 +56,16 @@ class KnowledgeBase:
         Args:
             source_path: Absolute path to the directory to index.
             label: Optional friendly name for the source.
-            full: Force a full rebuild even if a prior sync exists.
+            full: Force a full rebuild even if a prior sync exists. Also the way to
+                switch embedders: all stored vectors are cleared and every source
+                re-embeds on its next sync.
 
         Returns:
             Stats dict with keys ``indexed``, ``deleted``, ``errors``, ``full_rebuild``.
+
+        Raises:
+            EmbeddingMismatchError: ``full=False`` and the embedder differs from the
+                index's. Raised before anything is written.
         """
         from knowa.connectors.local import LocalDirectoryConnector
         from knowa.indexing.pipeline import run_full_rebuild, run_incremental_sync
@@ -83,6 +91,9 @@ class KnowledgeBase:
 
         Returns:
             List of :class:`RetrievedChunk` objects, vector results first.
+
+        Raises:
+            EmbeddingMismatchError: the embedder differs from the index's.
         """
         from knowa.retrieval.hybrid import retrieve as _retrieve
         from knowa.storage.sync_store import resolve_source_id

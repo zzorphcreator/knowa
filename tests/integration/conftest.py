@@ -51,7 +51,7 @@ def clean_tables(db_conn):
     """Truncate all tables before each test."""
     with db_conn.cursor() as cur:
         cur.execute("""
-            TRUNCATE TABLE graph_edges, graph_nodes, chunks, pages, sync_state
+            TRUNCATE TABLE graph_edges, graph_nodes, chunks, pages, sync_state, index_metadata
             RESTART IDENTITY CASCADE
         """)
     yield

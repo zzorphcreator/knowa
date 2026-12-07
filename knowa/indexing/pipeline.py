@@ -13,6 +13,12 @@ from knowa.indexing.embedder import embed_texts
 from knowa.indexing.graph_extractor import extract_graph, extract_graph_llm
 from knowa.storage.chunk_store import delete_chunks_for_page, upsert_chunks
 from knowa.storage.graph_backend import get_graph_backend
+from knowa.storage.index_metadata import (
+    embedder_spec,
+    prepare_full_rebuild,
+    prepare_incremental_index,
+    record_active_embedder,
+)
 from knowa.storage.page_store import delete_page, upsert_page
 from knowa.storage.sync_store import get_last_synced, set_last_synced
 
@@ -90,8 +96,24 @@ def run_incremental_sync(
     workers: int = 1,
     worker_status_callback: Callable[[int, str | None], None] | None = None,
 ) -> dict:
-    """Sync only pages changed since last run. Returns stats."""
+    """Sync only pages changed since last run. Returns stats.
+
+    Raises EmbeddingMismatchError, before writing anything, if the embedder
+    differs from the one the index was built with.
+    """
     _embedder = embedder or _default_embedder()
+    prepare_incremental_index(embedder_spec(_embedder))
+    return _sync(source, progress_callback, label, _embedder, workers, worker_status_callback)
+
+
+def _sync(
+    source: WikiSource,
+    progress_callback: Callable[[str, int], None] | None,
+    label: str | None,
+    _embedder: Embedder,
+    workers: int,
+    worker_status_callback: Callable[[int, str | None], None] | None,
+) -> dict:
     last_synced = get_last_synced(source.source_id)
     started_at = datetime.now(timezone.utc)
 
@@ -239,6 +261,7 @@ def run_single_page(
 ) -> dict:
     """Fetch and index a page and all its sub-pages recursively. Returns stats."""
     _embedder = embedder or _default_embedder()
+    prepare_incremental_index(embedder_spec(_embedder))
     stats: dict = {"indexed": 0, "errors": 0}
     indexed_pages: list[WikiPage] = []
     for page in source.fetch_page_recursive(page_id):
@@ -262,12 +285,22 @@ def run_full_rebuild(
     workers: int = 1,
     worker_status_callback: Callable[[int, str | None], None] | None = None,
 ) -> dict:
-    """Force a full re-index regardless of last sync time."""
+    """Force a full re-index regardless of last sync time.
+
+    This is the only path allowed to switch embedders: on a mismatch all stored
+    vectors are cleared (see prepare_full_rebuild) and the new embedder is
+    recorded as active once the rebuild completes.
+    """
     from knowa.storage.db import get_conn
+    _embedder = embedder or _default_embedder()
+    spec = embedder_spec(_embedder)
+    prepare_full_rebuild(spec)
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("DELETE FROM sync_state WHERE source_id = %s", (source.source_id,))
-    return run_incremental_sync(source, progress_callback=progress_callback, label=label, embedder=embedder, workers=workers, worker_status_callback=worker_status_callback)
+    stats = _sync(source, progress_callback, label, _embedder, workers, worker_status_callback)
+    record_active_embedder(spec)
+    return stats
 
 
 def clear_source(source_id: str) -> int:

@@ -100,6 +100,7 @@ Options:
   index --name <label>           Attach a friendly label to this source
   index --workers <N>            Number of parallel indexing threads (default: 1)
   index --verbose / -v           Show raw debug output instead of progress bar
+  index --yes / -y               Confirm an embedder switch without prompting
   clear --yes / -y               Skip the confirmation prompt
   chat --source <label-or-id>    Scope chat to a specific source
   chat --debug                   Show retrieval path (vector/FTS/graph hits) before each answer
@@ -195,6 +196,38 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+# ── embedder compatibility ────────────────────────────────────────────────────
+
+def _embedder_mismatch():
+    """The EmbeddingMismatchError for the .env embedder vs the index, or None."""
+    from knowa.storage.index_metadata import EmbeddingMismatchError, check_compatible, embedder_spec
+    try:
+        check_compatible(embedder_spec())
+    except EmbeddingMismatchError as exc:
+        return exc
+    return None
+
+
+def _confirm_embedder_switch(assume_yes: bool) -> bool:
+    """Explain what a switching full rebuild does and ask to proceed."""
+    from knowa.storage.sync_store import list_sources
+
+    sources = list_sources()
+    print(
+        f"A full rebuild with the new embedder clears the vectors of all {len(sources)} "
+        "indexed source(s); each re-embeds on its next sync:",
+        file=sys.stderr,
+    )
+    for src in sources:
+        print(f"  • {src.get('label') or src['source_id']}", file=sys.stderr)
+    if assume_yes:
+        return True
+    if not sys.stdin.isatty():
+        print("Not an interactive terminal — re-run with --yes to confirm.", file=sys.stderr)
+        return False
+    return input("Proceed with a full rebuild? [y/N] ").strip().lower() in ("y", "yes")
+
+
 # ── index ─────────────────────────────────────────────────────────────────────
 
 def cmd_index(args: argparse.Namespace) -> int:
@@ -213,6 +246,14 @@ def cmd_index(args: argparse.Namespace) -> int:
         return 1
 
     run_migrations()
+
+    mismatch = _embedder_mismatch()
+    if mismatch is not None:
+        print(f"Warning: {mismatch}\n", file=sys.stderr)
+        if not _confirm_embedder_switch(getattr(args, "yes", False)):
+            print("Aborted — nothing was indexed.", file=sys.stderr)
+            return 1
+        args.full = True
 
     label: str | None = getattr(args, "name", None) or None
 
@@ -550,6 +591,11 @@ def cmd_bench(args: argparse.Namespace) -> int:
     from knowa.storage.db import run_migrations
     run_migrations()
 
+    mismatch = _embedder_mismatch()
+    if mismatch is not None:
+        print(f"Warning: {mismatch}", file=sys.stderr)
+        return 1
+
     # ── validate no_index_dir ─────────────────────────────────────────────────
     raw_context: str | None = None
     if no_index_dir:
@@ -771,6 +817,11 @@ def cmd_chat(args: argparse.Namespace) -> int:
 
     run_migrations()
 
+    mismatch = _embedder_mismatch()
+    if mismatch is not None and getattr(args, "no_index", None) is None:
+        print(f"Warning: {mismatch}", file=sys.stderr)
+        return 1
+
     from knowa.storage.sync_store import resolve_source_id
 
     raw_source = getattr(args, "source", None)
@@ -909,6 +960,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help="Force a full rebuild, ignoring last-sync state",
+    )
+    index_p.add_argument(
+        "--yes", "-y",
+        action="store_true",
+        default=False,
+        help="Confirm without prompting when the rebuild switches embedders",
     )
     index_p.add_argument(
         "--name",

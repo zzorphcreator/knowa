@@ -8,6 +8,7 @@ from knowa.config import settings
 from knowa.indexing.embedder import embed_query
 from knowa.storage.chunk_store import get_parent_chunks_batch, get_token_stats, search_chunks
 from knowa.storage.graph_backend import get_graph_backend
+from knowa.storage.index_metadata import assert_compatible, embedder_spec, get_stored_spec
 from knowa.storage.page_store import get_pages_by_ids, search_pages
 
 _client: OpenAI | None = None
@@ -55,6 +56,9 @@ def _run_vector_search(
     embedder=None,
 ) -> tuple[list[dict], dict[str, dict]]:
     """Embed query, search chunks, batch-fetch parent chunks. Returns (child_results, parents)."""
+    # Raises EmbeddingMismatchError before a wasted embedding call or a query that
+    # pgvector would reject (dimension change) or silently mis-rank (model change).
+    assert_compatible(get_stored_spec(), embedder_spec(embedder))
     if embedder is not None:
         query_vec = embedder.embed([question])[0]
     else:

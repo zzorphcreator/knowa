@@ -138,3 +138,80 @@ def test_get_graph_backend_singleton():
     b2 = get_graph_backend()
     assert b1 is b2
     gb._backend = None
+
+
+# ── embedder compatibility guard ──────────────────────────────────────────────
+
+from knowa.storage.index_metadata import EmbedderSpec, EmbeddingMismatchError  # noqa: E402
+
+_STORED = EmbedderSpec("OpenAIEmbedder", "text-embedding-3-small", 1536)
+_RUNTIME = EmbedderSpec("OpenAIEmbedder", "text-embedding-3-small", 512)
+
+
+def _fake_embedder(dims: int = 512):
+    emb = MagicMock()
+    emb.model_name = "text-embedding-3-small"
+    emb.dimensions = dims
+    return emb
+
+
+def _source():
+    src = MagicMock()
+    src.source_id = "src-1"
+    src.source_type = "local"
+    return src
+
+
+def test_incremental_sync_blocked_before_any_write_on_mismatch():
+    source = _source()
+    with patch.object(pipeline, "prepare_incremental_index",
+                      side_effect=EmbeddingMismatchError(_STORED, _RUNTIME)), \
+         patch.object(pipeline, "get_last_synced", return_value=None), \
+         patch.object(pipeline, "_index_page") as index_page, \
+         patch.object(pipeline, "set_last_synced") as set_synced:
+        try:
+            pipeline.run_incremental_sync(source, embedder=_fake_embedder())
+        except EmbeddingMismatchError:
+            pass
+        else:
+            raise AssertionError("expected EmbeddingMismatchError")
+
+    index_page.assert_not_called()
+    source.fetch_all_pages.assert_not_called()
+    set_synced.assert_not_called()
+
+
+def test_single_page_index_blocked_on_mismatch():
+    source = _source()
+    with patch.object(pipeline, "prepare_incremental_index",
+                      side_effect=EmbeddingMismatchError(_STORED, _RUNTIME)), \
+         patch.object(pipeline, "_index_page") as index_page:
+        try:
+            pipeline.run_single_page(source, "page-1", embedder=_fake_embedder())
+        except EmbeddingMismatchError:
+            pass
+        else:
+            raise AssertionError("expected EmbeddingMismatchError")
+
+    index_page.assert_not_called()
+
+
+def test_full_rebuild_resets_vectors_then_records_metadata_on_completion():
+    source = _source()
+    source.fetch_all_pages.return_value = []
+    events: list[str] = []
+    get_conn, _ = _make_db_mock()
+
+    with patch.object(pipeline, "prepare_incremental_index",
+                      side_effect=EmbeddingMismatchError(_STORED, _RUNTIME)), \
+         patch.object(pipeline, "prepare_full_rebuild",
+                      side_effect=lambda spec: events.append(f"prepare:{spec.dimensions}")), \
+         patch.object(pipeline, "record_active_embedder",
+                      side_effect=lambda spec: events.append(f"record:{spec.dimensions}")), \
+         patch.object(pipeline, "get_last_synced", return_value=None), \
+         patch.object(pipeline, "set_last_synced", side_effect=lambda *a, **k: events.append("synced")), \
+         patch("knowa.storage.db.get_conn", get_conn):
+        stats = pipeline.run_full_rebuild(source, embedder=_fake_embedder(512))
+
+    assert events == ["prepare:512", "synced", "record:512"]
+    assert stats["errors"] == 0

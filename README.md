@@ -340,7 +340,7 @@ pip install "knowa[st]"
 from knowa import KnowledgeBase
 from knowa.embedders.sentence_transformers import SentenceTransformerEmbedder
 
-# Set EMBEDDING_DIMENSIONS=384 in .env before the first index run
+# The first index run sizes the vector column from embedder.dimensions (384 here)
 embedder = SentenceTransformerEmbedder("all-MiniLM-L6-v2")
 kb = KnowledgeBase(embedder=embedder)
 kb.index("/path/to/docs", full=True)
@@ -432,7 +432,7 @@ async def ask(question: str, source: str | None = None, kb: KnowledgeBase = Depe
 | Concern | Guidance |
 |---|---|
 | **Embedder reuse** | Create one `KnowledgeBase` per process and reuse it. Re-creating per request is wasteful. |
-| **Dimension consistency** | Set `EMBEDDING_DIMENSIONS` before the first `index()` call. Changing the embedder later requires a full rebuild — mixing dimensions returns wrong results silently. |
+| **Embedder consistency** | The first `index()` call records the embedder's model and dimensions in `index_metadata`. A later index or query with a different model or dimension raises `EmbeddingMismatchError` (HTTP 409 from the API) before touching the index. Fix it by reverting `.env`, or switch embedders with `index(path, full=True)` / `knowa index <path> --full` / `POST /admin/rebuild?full=true&confirm=true`. That clears every source's vectors, and each source re-embeds on its next sync. Previous configurations stay in `index_metadata` as inactive rows. |
 | **Thread safety** | `KnowledgeBase` is safe to call from multiple threads — the `psycopg2` pool is thread-safe. |
 | **Async blocking** | Use `asyncio.to_thread(kb.retrieve, ...)` in async frameworks. |
 | **Context size** | `get_context()` returns all retrieved chunks untruncated. For small context windows, filter by `score` and pass `format_context(filtered)`. |

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from knowa.api.middleware.auth import require_api_key
 from knowa.retrieval.hybrid import query as hybrid_query
 from knowa.retrieval.hybrid import stream_query as hybrid_stream_query
+from knowa.storage.index_metadata import check_compatible, embedder_spec
 
 router = APIRouter()
 
@@ -81,6 +82,9 @@ async def query_stream_endpoint(
     The sync OpenAI generator runs in a background thread so it never blocks the
     async event loop (which would freeze other API requests while streaming).
     """
+    # Fail with 409 now; once streaming starts the status is already 200.
+    check_compatible(embedder_spec())
+
     async def generate_sse():
         loop = asyncio.get_event_loop()
         q: asyncio.Queue = asyncio.Queue()

@@ -42,7 +42,11 @@ def search_chunks(
     top_k: int = 5,
     source_id: str | None = None,
 ) -> list[dict]:
-    """Cosine similarity search over child chunks only."""
+    """Cosine similarity search over child chunks only.
+
+    Children with no vector (cleared by an embedder switch, awaiting re-sync)
+    are skipped rather than returned as zero-score hits.
+    """
     vec_str = str(query_embedding)
     if source_id:
         sql = """
@@ -50,7 +54,7 @@ def search_chunks(
                    1 - (c.embedding <=> %s::vector) AS score
             FROM chunks c
             JOIN pages p ON p.id = c.page_id
-            WHERE c.chunk_type = 'child' AND p.source_id = %s
+            WHERE c.chunk_type = 'child' AND c.embedding IS NOT NULL AND p.source_id = %s
             ORDER BY c.embedding <=> %s::vector
             LIMIT %s
         """
@@ -60,7 +64,7 @@ def search_chunks(
             SELECT id, page_id, parent_id, content, token_count,
                    1 - (embedding <=> %s::vector) AS score
             FROM chunks
-            WHERE chunk_type = 'child'
+            WHERE chunk_type = 'child' AND embedding IS NOT NULL
             ORDER BY embedding <=> %s::vector
             LIMIT %s
         """

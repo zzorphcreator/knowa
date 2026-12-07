@@ -438,3 +438,48 @@ def test_stream_holdback_leaves_real_text_intact():
     assert simulate("The pipeline reads from two datasources: 3 feeds and a queue.") == (
         "The pipeline reads from two datasources: 3 feeds and a queue."
     )
+
+
+# ── embedder compatibility on the query path ──────────────────────────────────
+
+def test_retrieve_validates_embedder_before_embedding_or_querying():
+    from knowa.retrieval import hybrid
+    from knowa.storage.index_metadata import EmbedderSpec, EmbeddingMismatchError
+
+    stored = EmbedderSpec("OpenAIEmbedder", "text-embedding-3-small", 1536)
+    embedder = MagicMock()
+    embedder.model_name = "text-embedding-3-small"
+    embedder.dimensions = 512
+
+    with patch.object(hybrid, "get_stored_spec", return_value=stored), \
+         patch.object(hybrid, "search_chunks") as search, \
+         patch.object(hybrid, "search_pages", return_value=[]):
+        try:
+            hybrid.retrieve("refund policy", embedder=embedder)
+        except EmbeddingMismatchError as exc:
+            assert exc.stored == stored
+        else:
+            raise AssertionError("expected EmbeddingMismatchError")
+
+    embedder.embed.assert_not_called()
+    search.assert_not_called()
+
+
+def test_query_with_default_embedder_is_validated_against_env_settings():
+    from knowa.config import settings
+    from knowa.retrieval import hybrid
+    from knowa.storage.index_metadata import EmbedderSpec, EmbeddingMismatchError
+
+    stored = EmbedderSpec("OpenAIEmbedder", "some-other-model", settings.embedding_dimensions)
+    with patch.object(hybrid, "get_stored_spec", return_value=stored), \
+         patch.object(hybrid, "embed_query") as embed_query, \
+         patch.object(hybrid, "search_pages", return_value=[]), \
+         patch.object(hybrid, "get_graph_backend"):
+        try:
+            hybrid.query("refund policy")
+        except EmbeddingMismatchError:
+            pass
+        else:
+            raise AssertionError("expected EmbeddingMismatchError")
+
+    embed_query.assert_not_called()

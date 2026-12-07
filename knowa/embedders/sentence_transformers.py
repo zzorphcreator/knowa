@@ -11,6 +11,7 @@ class SentenceTransformerEmbedder:
                 "Run: pip install 'knowa[st]'"
             ) from e
 
+        self.model_name = model_name
         self._model = SentenceTransformer(model_name)
         self.dimensions: int = self._model.get_sentence_embedding_dimension()
 

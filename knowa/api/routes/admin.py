@@ -14,6 +14,7 @@ from knowa.connectors.notion import NotionConnector
 from knowa.indexing.pipeline import run_full_rebuild, run_incremental_sync, run_single_page
 from knowa.storage.chunk_store import get_token_stats
 from knowa.storage.db import get_conn
+from knowa.storage.index_metadata import EmbeddingMismatchError, check_compatible, embedder_spec
 from knowa.storage.page_store import list_pages_by_source
 
 router = APIRouter()
@@ -48,6 +49,26 @@ def _get_sources():
     if not sources:
         raise HTTPException(status_code=503, detail="No wiki sources configured.")
     return sources
+
+
+def _guard_embedder(full: bool = False, confirm: bool = False) -> None:
+    """409 if the .env embedder differs from the one the index was built with.
+
+    Only a full rebuild may switch embedders, and only with confirm=true: it clears
+    every source's vectors, not just the one being rebuilt.
+    """
+    try:
+        check_compatible(embedder_spec())
+    except EmbeddingMismatchError as exc:
+        if full and confirm:
+            logger.warning("Confirmed embedder switch via full rebuild:\n%s", exc)
+            return
+        hint = (
+            "\n\nThis full rebuild would switch embedders: all stored vectors are cleared "
+            "and every source re-embeds on its next sync. Re-send with confirm=true to proceed."
+            if full else ""
+        )
+        raise HTTPException(status_code=409, detail=str(exc) + hint)
 
 
 def _run_rebuild(
@@ -118,6 +139,8 @@ async def index_single_page(
     _: str = Depends(require_api_key),
 ) -> RebuildResponse:
     """Index a single Notion page by ID without affecting sync state."""
+    _guard_embedder()
+
     def _run(pid: str):
         sources = _get_sources()
         for source in sources:
@@ -139,13 +162,18 @@ async def index_local_dir(
     request: IndexLocalDirRequest,
     background_tasks: BackgroundTasks,
     full: bool = False,
+    confirm: bool = False,
     _: str = Depends(require_api_key),
 ) -> RebuildResponse:
-    """Index all documents in a local directory recursively."""
+    """Index all documents in a local directory recursively.
+
+    A full index that switches embedders also needs ?confirm=true.
+    """
     try:
         source = LocalDirectoryConnector(request.directory)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    _guard_embedder(full, confirm)
 
     def _run(src: LocalDirectoryConnector, do_full: bool):
         try:
@@ -168,6 +196,7 @@ async def trigger_rebuild(
     full: bool = False,
     source_type: str | None = None,
     source_id: str | None = None,
+    confirm: bool = False,
     _: str = Depends(require_api_key),
 ) -> RebuildResponse:
     """
@@ -175,7 +204,9 @@ async def trigger_rebuild(
     Pass ?full=true to force a complete re-index.
     Pass ?source_type=notion|confluence|local to limit to one source type.
     Pass ?source_id=<path> together with source_type=local to target a specific local directory.
+    Pass ?confirm=true with full=true to switch embedders (returns 409 without it).
     """
+    _guard_embedder(full, confirm)
     background_tasks.add_task(_run_rebuild, full=full, source_type=source_type, source_id=source_id)
     mode = "full rebuild" if full else "incremental sync"
     scope = f" for {source_type or source_id}" if (source_type or source_id) else " for all sources"
@@ -1198,11 +1229,20 @@ function renderSourceCards(sources, configured) {
   if (browseBtn) browseBtn.addEventListener('click', openBrowse);
 }
 
+// A full rebuild that would switch embedders is refused with 409 until confirmed.
+async function postConfirmingEmbedderSwitch(url, opts) {
+  const res = await fetch(url, opts);
+  if (res.status !== 409 || !url.includes('full=true')) return res;
+  const data = await res.clone().json();
+  if (!confirm(data.detail + '\\n\\nProceed?')) return res;
+  return fetch(url + (url.includes('?') ? '&' : '?') + 'confirm=true', opts);
+}
+
 async function rebuildSource(sourceType, full) {
   const params = new URLSearchParams({ source_type: sourceType });
   if (full) params.set('full', 'true');
   try {
-    const res = await fetch('/admin/rebuild?' + params, { method:'POST', headers:{'X-API-Key': key()} });
+    const res = await postConfirmingEmbedderSwitch('/admin/rebuild?' + params, { method:'POST', headers:{'X-API-Key': key()} });
     const data = await res.json();
     const label = SOURCE_LABELS[sourceType] || sourceType;
     if (res.ok) {
@@ -1217,7 +1257,7 @@ async function rebuildLocalSource(sourceId, full) {
   const params = new URLSearchParams({ source_type: 'local', source_id: sourceId });
   if (full) params.set('full', 'true');
   try {
-    const res = await fetch('/admin/rebuild?' + params, { method:'POST', headers:{'X-API-Key': key()} });
+    const res = await postConfirmingEmbedderSwitch('/admin/rebuild?' + params, { method:'POST', headers:{'X-API-Key': key()} });
     const data = await res.json();
     if (res.ok) {
       toast(`Local: ${full ? 'full rebuild' : 'sync'} started.`, 'success');
@@ -1444,7 +1484,7 @@ async function indexLocalDir(full) {
   if (!dir) { toast('Enter a directory path.', 'error'); return; }
   try {
     const url = full ? '/admin/index-local-dir?full=true' : '/admin/index-local-dir';
-    const res = await fetch(url, {
+    const res = await postConfirmingEmbedderSwitch(url, {
       method:'POST',
       headers:{'X-API-Key': key(), 'Content-Type':'application/json'},
       body: JSON.stringify({ directory: dir }),
@@ -1461,7 +1501,7 @@ async function indexLocalDir(full) {
 
 async function rebuild(full) {
   try {
-    const res = await fetch(full ? '/admin/rebuild?full=true' : '/admin/rebuild', {
+    const res = await postConfirmingEmbedderSwitch(full ? '/admin/rebuild?full=true' : '/admin/rebuild', {
       method:'POST', headers:{'X-API-Key': key()}
     });
     const data = await res.json();
@@ -1742,7 +1782,7 @@ function closeNodePanel() {
 
 async function graphRebuildAll() {
   try {
-    const res = await fetch('/admin/rebuild?full=true', { method:'POST', headers:{'X-API-Key': key()} });
+    const res = await postConfirmingEmbedderSwitch('/admin/rebuild?full=true', { method:'POST', headers:{'X-API-Key': key()} });
     const data = await res.json();
     if (res.ok) {
       toast('Full rebuild started. Switch to the Admin tab to track progress.', 'success');

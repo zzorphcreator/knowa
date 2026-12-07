@@ -14,7 +14,7 @@ class OpenAIEmbedder:
         from knowa.config import settings
 
         self._api_key = api_key or settings.openai_api_key
-        self._model = model or settings.openai_embedding_model
+        self.model_name = model or settings.openai_embedding_model
         self.dimensions = dimensions if dimensions is not None else settings.embedding_dimensions
         self._batch_size = batch_size
         self._client: OpenAI | None = None
@@ -32,7 +32,7 @@ class OpenAIEmbedder:
         for i in range(0, len(texts), self._batch_size):
             batch = texts[i : i + self._batch_size]
             response = client.embeddings.create(
-                model=self._model,
+                model=self.model_name,
                 input=batch,
                 dimensions=self.dimensions,
             )
